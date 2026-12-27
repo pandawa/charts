@@ -185,6 +185,9 @@ ingress:
   className: ""
   annotations: {}
   hosts:
+    # Optional per-host overrides: className, annotations (merged over
+    # ingress.annotations), tlsSecretName. A host with any of them set gets its
+    # own Ingress named <fullname>-<host> so it can use another IngressClass.
     - host: chart-example.local
       paths:
         - path: /

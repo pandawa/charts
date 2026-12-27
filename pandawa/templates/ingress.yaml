@@ -1,4 +1,5 @@
 {{- if .Values.ingress.enabled -}}
+{{- $root := . -}}
 {{- $fullName := include "pandawa.fullname" . -}}
 {{- $svcPort := .Values.service.port -}}
 {{- if and .Values.ingress.className (not (semverCompare ">=1.18-0" .Capabilities.KubeVersion.GitVersion)) }}
@@ -11,6 +12,16 @@
 {{- $middlewares := dict "traefik.ingress.kubernetes.io/router.middlewares" (printf "%s-%s-%s" $.Release.Namespace $fullName "stripprefix@kubernetescrd") -}}
 {{- $annotations = merge $annotations $middlewares -}}
 {{- end }}
+{{- $defaultHosts := list -}}
+{{- $overrideHosts := list -}}
+{{- range .Values.ingress.hosts }}
+{{- if or .className .annotations .tlsSecretName }}
+{{- $overrideHosts = append $overrideHosts . }}
+{{- else }}
+{{- $defaultHosts = append $defaultHosts . }}
+{{- end }}
+{{- end }}
+{{- if $defaultHosts }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -36,7 +47,7 @@ spec:
     {{- end }}
   {{- end }}
   rules:
-    {{- range .Values.ingress.hosts }}
+    {{- range $defaultHosts }}
     - host: {{ .host | quote }}
       http:
         paths:
@@ -52,4 +63,48 @@ spec:
                   number: {{ $svcPort }}
           {{- end }}
     {{- end }}
+{{- end }}
+{{- range $host := $overrideHosts }}
+{{- $hostAnnotations := deepCopy (default dict $annotations) }}
+{{- with $host.annotations }}
+{{- $hostAnnotations = mergeOverwrite $hostAnnotations (deepCopy .) }}
+{{- end }}
+{{- $hostClassName := default $root.Values.ingress.className $host.className }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ printf "%s-%s" $fullName ($host.host | replace "." "-") | trunc 63 | trimSuffix "-" }}
+  labels:
+    {{- include "pandawa.api.labels" $root | nindent 4 }}
+  {{- with $hostAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if and $hostClassName (semverCompare ">=1.18-0" $root.Capabilities.KubeVersion.GitVersion) }}
+  ingressClassName: {{ $hostClassName }}
+  {{- end }}
+  {{- with $host.tlsSecretName }}
+  tls:
+    - hosts:
+        - {{ $host.host | quote }}
+      secretName: {{ . }}
+  {{- end }}
+  rules:
+    - host: {{ $host.host | quote }}
+      http:
+        paths:
+          {{- range $host.paths }}
+          - path: {{ .path }}
+            {{- if and .pathType (semverCompare ">=1.18-0" $root.Capabilities.KubeVersion.GitVersion) }}
+            pathType: {{ .pathType }}
+            {{- end }}
+            backend:
+              service:
+                name: {{ $fullName }}-api
+                port:
+                  number: {{ $svcPort }}
+          {{- end }}
+{{- end }}
 {{- end }}
