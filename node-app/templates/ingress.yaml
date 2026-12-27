@@ -1,8 +1,20 @@
 {{- if .Values.ingress.enabled -}}
+{{- $root := . -}}
+{{- $fullName := include "node-app.fullname" . -}}
+{{- $defaultHosts := list -}}
+{{- $overrideHosts := list -}}
+{{- range .Values.ingress.hosts }}
+{{- if or .className .annotations .tlsSecretName }}
+{{- $overrideHosts = append $overrideHosts . }}
+{{- else }}
+{{- $defaultHosts = append $defaultHosts . }}
+{{- end }}
+{{- end }}
+{{- if $defaultHosts }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: {{ include "node-app.fullname" . }}
+  name: {{ $fullName }}
   labels:
     {{- include "node-app.labels" . | nindent 4 }}
   {{- with .Values.ingress.annotations }}
@@ -14,7 +26,7 @@ spec:
   ingressClassName: {{ . }}
   {{- end }}
   rules:
-    {{- range .Values.ingress.hosts }}
+    {{- range $defaultHosts }}
     - host: {{ .host | quote }}
       http:
         paths:
@@ -29,9 +41,49 @@ spec:
           {{- end }}
     {{- end }}
   tls:
-    {{- range .Values.ingress.hosts }}
+    {{- range $defaultHosts }}
     - hosts:
         - {{ .host | quote }}
       secretName: {{ .host | replace "." "-" }}-tls
     {{- end }}
+{{- end }}
+{{- range $host := $overrideHosts }}
+{{- $hostAnnotations := deepCopy (default dict $root.Values.ingress.annotations) }}
+{{- with $host.annotations }}
+{{- $hostAnnotations = mergeOverwrite $hostAnnotations (deepCopy .) }}
+{{- end }}
+{{- $hostClassName := default $root.Values.ingress.className $host.className }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ printf "%s-%s" $fullName ($host.host | replace "." "-") | trunc 63 | trimSuffix "-" }}
+  labels:
+    {{- include "node-app.labels" $root | nindent 4 }}
+  {{- with $hostAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $hostClassName }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  rules:
+    - host: {{ $host.host | quote }}
+      http:
+        paths:
+          {{- range $host.paths }}
+          - path: {{ .path }}
+            pathType: {{ .pathType }}
+            backend:
+              service:
+                name: {{ include "node-app.fullname" $root }}
+                port:
+                  name: http
+          {{- end }}
+  tls:
+    - hosts:
+        - {{ $host.host | quote }}
+      secretName: {{ default (printf "%s-tls" ($host.host | replace "." "-")) $host.tlsSecretName }}
+{{- end }}
 {{- end }}

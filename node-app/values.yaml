@@ -17,6 +17,9 @@ ingress:
     traefik.ingress.kubernetes.io/router.tls: "true"
     cert-manager.io/cluster-issuer: letsencrypt-cert-issuer
   hosts:
+    # Optional per-host overrides: className, annotations (merged over
+    # ingress.annotations), tlsSecretName (defaults to <host>-tls). A host with
+    # any of them set gets its own Ingress named <fullname>-<host>.
     - host: ""
       paths:
         - path: /
